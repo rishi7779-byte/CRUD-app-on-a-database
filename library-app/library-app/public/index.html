@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Library</title>
+<style>
+  :root { --bg:#dfe7e4; --card:#fbfdfc; --ink:#17302d; --rule:#9bbab3; --accent:#1f5f55; --danger:#a32638; color-scheme:light }
+  @media (prefers-color-scheme:dark) {
+    :root { --bg:#10201e; --card:#1a2f2c; --ink:#e4efec; --rule:#47655f; --accent:#8fd0c1; --danger:#ff9aa6; color-scheme:dark }
+  }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:1rem/1.5 system-ui,sans-serif }
+  main { max-width:36rem; margin:auto; padding:2rem 1rem }
+  h1, .title { font-family:Georgia,serif }
+  form, li { background:var(--card); border-top:3px solid var(--accent); padding:1rem }
+  label { display:block; margin-bottom:.75rem }
+  input, select { display:block; width:100%; font:inherit; color:inherit; background:transparent; border:0; border-bottom:1px solid var(--rule); padding:.25rem 0 }
+  button { font:inherit; color:var(--accent); background:transparent; border:1px solid currentColor; padding:.25rem .9rem; cursor:pointer }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+  option { color:var(--ink); background:var(--card) }
+  ul { list-style:none; padding:0 }
+  li { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin-bottom:.75rem; overflow-wrap:anywhere }
+  li div { flex:1; min-width:12rem }
+  .title { font-size:1.25rem; display:block }
+  .delete { color:var(--danger) }
+</style>
+</head>
+<body>
+<main>
+  <h1>Library</h1>
+  <form id="form">
+    <label>Title <input id="title" required maxlength="200"></label>
+    <label>Author <input id="author" required maxlength="100"></label>
+    <label>Year (optional) <input id="year" type="number" min="1" step="1"></label>
+    <label>Status
+      <select id="status-field">
+        <option value="to_read">To read</option>
+        <option value="reading">Reading</option>
+        <option value="read">Read</option>
+      </select>
+    </label>
+    <button id="save">Add book</button>
+    <button type="button" id="cancel" hidden>Cancel</button>
+  </form>
+  <p id="status" role="status"></p>
+  <ul id="list"></ul>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let editing = null;
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = res.status === 204 ? null : await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+function reset() {
+  editing = null;
+  $('form').reset();
+  $('save').textContent = 'Add book';
+  $('cancel').hidden = true;
+}
+
+function button(label, action, className = '') {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.className = className;
+  b.onclick = action;
+  return b;
+}
+
+async function load() {
+  const books = await api('GET', '/books');
+  $('list').replaceChildren(...books.map((book) => {
+    const li = document.createElement('li');
+    const text = document.createElement('div');
+    const title = document.createElement('span');
+    title.className = 'title';
+    title.textContent = book.title; // textContent keeps user input from running as HTML
+    const status = { to_read: 'To read', reading: 'Reading', read: 'Read' }[book.status];
+    text.append(title, [book.author, book.year, status].filter(Boolean).join(', '));
+    li.append(
+      text,
+      button('Edit', () => {
+        editing = book.id;
+        $('title').value = book.title;
+        $('author').value = book.author;
+        $('year').value = book.year ?? '';
+        $('status-field').value = book.status;
+        $('save').textContent = 'Save changes';
+        $('cancel').hidden = false;
+        $('title').focus();
+      }),
+      button('Delete', () => run(async () => {
+        await api('DELETE', `/books/${book.id}`);
+        if (editing === book.id) reset();
+      }, 'Book deleted'), 'delete')
+    );
+    return li;
+  }));
+  if (!books.length) $('list').textContent = 'No books yet. Add one using the form.';
+}
+
+async function run(action, message) {
+  try {
+    await action();
+    $('status').textContent = message;
+  } catch (err) {
+    $('status').textContent = err.message;
+  }
+  await load().catch(() => { $('status').textContent = 'Cannot reach the server. Is it running?'; });
+}
+
+$('form').onsubmit = (e) => {
+  e.preventDefault();
+  const book = {
+    title: $('title').value,
+    author: $('author').value,
+    year: $('year').value ? Number($('year').value) : null,
+    status: $('status-field').value
+  };
+  const id = editing;
+  run(async () => {
+    await api(id ? 'PUT' : 'POST', id ? `/books/${id}` : '/books', book);
+    reset();
+  }, id ? 'Changes saved' : 'Book added');
+};
+$('cancel').onclick = reset;
+run(async () => {}, '');
+</script>
+</body>
+</html>
